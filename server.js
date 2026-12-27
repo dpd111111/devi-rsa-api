@@ -8,8 +8,9 @@ app.use(express.json());
 const PORT = process.env.PORT || 3000;
 const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
 const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
+const GOOGLE_SHEET_URL = process.env.GOOGLE_SHEET_URL;
 
-// Shared tickets store (memory + easy to swap with MongoDB/Firebase later)
+// Shared tickets store (memory + auto-synced to Google Sheet)
 let tickets = [];
 
 // Helper: Phone number clean karke 91 lagana
@@ -17,6 +18,20 @@ function formatPhone(phone) {
   let cleaned = String(phone || "").replace(/\D/g, "");
   if (cleaned.length === 10) cleaned = "91" + cleaned;
   return cleaned;
+}
+
+// Helper: Ticket create ya update hone par Google Sheet mein sync karna
+async function syncToGoogleSheet(ticket) {
+  if (!GOOGLE_SHEET_URL) return;
+  try {
+    await fetch(GOOGLE_SHEET_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ticket),
+    });
+  } catch (err) {
+    console.error("Google Sheet Sync Error:", err.message);
+  }
 }
 
 // Helper: Meta WhatsApp API se template bhejne ke liye
@@ -56,7 +71,11 @@ async function sendWhatsAppTemplate(to, templateName, components = []) {
 
 // Health check
 app.get("/", (req, res) => {
-  res.json({ status: "OK", service: "Devi RSA WhatsApp & Sync API" });
+  res.json({
+    status: "OK",
+    service: "Revfin RSA WhatsApp & Sync API",
+    googleSheetSync: Boolean(GOOGLE_SHEET_URL),
+  });
 });
 
 // 1. Naya ticket create + auto WhatsApp alert
@@ -128,7 +147,7 @@ app.get("/api/tickets", (req, res) => {
   res.json({ tickets });
 });
 
-// 4. Naya ticket save karne ke liye (Rider / TL se)
+// 4. Naya ticket save karne + Google Sheet sync
 app.post("/api/tickets", (req, res) => {
   const newTicket = {
     ...req.body,
@@ -136,10 +155,11 @@ app.post("/api/tickets", (req, res) => {
     createdAt: new Date().toISOString(),
   };
   tickets.unshift(newTicket);
+  syncToGoogleSheet(newTicket);
   res.status(201).json({ success: true, ticket: newTicket });
 });
 
-// 5. Ticket update karne ke liye (Assign Tech, Complete, Cancel, Reject)
+// 5. Ticket update karne + Google Sheet sync
 app.put("/api/tickets/:id", (req, res) => {
   const idx = tickets.findIndex((t) => t.id === req.params.id);
   if (idx === -1) {
@@ -150,10 +170,11 @@ app.put("/api/tickets/:id", (req, res) => {
     ...req.body,
     updatedAt: new Date().toISOString(),
   };
+  syncToGoogleSheet(tickets[idx]);
   res.json({ success: true, ticket: tickets[idx] });
 });
 
 // Single app.listen bilkul end mein
 app.listen(PORT, () => {
-  console.log(`Devi RSA API running on port ${PORT}`);
+  console.log(`Revfin RSA API running on port ${PORT}`);
 });
